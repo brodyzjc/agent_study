@@ -46,8 +46,11 @@ class State(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
     summary: str
     summarized_idx: int
+    turns_num: int
 
-def last_k_turns(messages,k=3):
+ 
+
+def last_k_turns(messages,k):
     """只保留最近k轮对话()"""
     human_idx = []
     for i,m in enumerate(messages):
@@ -60,12 +63,27 @@ def last_k_turns(messages,k=3):
 
 def llm_compress(state: State):
     """先判断有没有超出k轮,需不需要增量摘要"""
-    human_idx = [i for i,m in enumerate(State["messages"]) if isinstance(m,HumanMessage)]
-    if len(human_idx) <= 3:
-        State["summary"] = ""
-        State["summarized_idx"] = 0
-        return
-    recent = 
+    human_idx = [i for i,m in enumerate(state["messages"]) if isinstance(m,HumanMessage)]
+    summarized_idx = state.get("summarized_idx",0)
+    turns_num = state.get("turns_num",3)
+    old_summary = state.get("summary","")
+    if len(human_idx) <= turns_num:
+        return {
+            "summarized_idx":summarized_idx,
+            "turns_num":turns_num,
+            "summary":old_summary,
+            # "messages":state["messages"]
+        }
+    recent = state["messages"][summarized_idx : human_idx[-turns_num]]
+    msgs = [SystemMessage(content="合并旧摘要和新内容，保留用户的姓名、偏好和重要事实"f"\n旧摘要：{old_summary or '无'}")] + recent
+    response = model.invoke(msgs)
+    summarized_idx = human_idx[-turns_num]
+    return {
+        "summary":response.content,
+        "summarized_idx":summarized_idx,
+        "turns_num":turns_num,
+        # "messages":state["messages"]
+    }
     
 
 def llm_call(state: State):
@@ -73,10 +91,11 @@ def llm_call(state: State):
     # print("llm_call 收到的消息条数：", (state["messages"]))
     # for m in state["messages"]:
     #     print(type(m).__name__, "|", m.content)
-    recent= last_k_turns(state["messages"],k=3)
+    recent= last_k_turns(state["messages"],state["turns_num"])
     # print("存档共",len(state["messages"]),"条,发给模型",len(recent),"条")
     # msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + state["messages"]
-    msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + recent
+    msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。"f"摘要：{state['summary']}")] + recent
+    # print("aaaaaaaaaaa",msgs)
     response = model_with_tools.invoke(msgs)
     # print("=== 模型原始返回 ===")
     # print(repr(response))
@@ -131,12 +150,13 @@ if __name__ == "__main__":
     config = {"configurable": {"thread_id": "1"}}
     for q in ["北京天气怎么样", "那上海呢"]:
         try:
-            for chunk in agent.stream({"messages": [HumanMessage(content=q)]},config,stream_mode="updates",):
+            for chunk in agent.stream({"messages": [HumanMessage(content=q)],},config,stream_mode="updates",):
                 for node_name, update in chunk.items():
-                    msg = update["messages"][-1]
                     print(f"--- 节点：{node_name} ---")
-                    print("内容：", msg.content)
-                    print("工具调用：", getattr(msg, "tool_calls", None))
+                    for msg in update.get("messages",[]):
+                        print(f"--- 节点：{node_name} ---")
+                        print("内容：", msg.content)
+                        print("工具调用：", getattr(msg, "tool_calls", None))
         except GraphRecursionError:
             print("任务步骤太多，已停止，请换个问法或拆小一点")
 
