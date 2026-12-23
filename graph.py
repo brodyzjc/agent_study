@@ -44,12 +44,39 @@ model_with_tools = model.bind_tools(tools)
 
 class State(TypedDict):
     messages: Annotated[list[AnyMessage], operator.add]
+    summary: str
+    summarized_idx: int
 
+def last_k_turns(messages,k=3):
+    """只保留最近k轮对话()"""
+    human_idx = []
+    for i,m in enumerate(messages):
+        if isinstance(m,HumanMessage):
+            human_idx.append(i)
+    if len(human_idx) <= k:
+        return messages
+    return messages[human_idx[-k]:]
+
+
+def llm_compress(state: State):
+    """先判断有没有超出k轮,需不需要增量摘要"""
+    human_idx = [i for i,m in enumerate(State["messages"]) if isinstance(m,HumanMessage)]
+    if len(human_idx) <= 3:
+        State["summary"] = ""
+        State["summarized_idx"] = 0
+        return
+    recent = 
+    
 
 def llm_call(state: State):
     """调模型，决定要不要用工具"""
-    # print("llm_call 收到的消息条数：", len(state["messages"]))
-    msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + state["messages"]
+    # print("llm_call 收到的消息条数：", (state["messages"]))
+    # for m in state["messages"]:
+    #     print(type(m).__name__, "|", m.content)
+    recent= last_k_turns(state["messages"],k=3)
+    # print("存档共",len(state["messages"]),"条,发给模型",len(recent),"条")
+    # msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + state["messages"]
+    msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + recent
     response = model_with_tools.invoke(msgs)
     # print("=== 模型原始返回 ===")
     # print(repr(response))
@@ -84,10 +111,12 @@ def should_continue(state: State):
 
 
 builder = StateGraph(State)
+builder.add_node("llm_compress", llm_compress)
 builder.add_node("llm_call", llm_call)
 builder.add_node("tool_node", tool_node)
 
-builder.add_edge(START, "llm_call")                                   # 普通边
+builder.add_edge(START, "llm_compress")                                   # 普通边
+builder.add_edge("llm_compress","llm_call")                               # 普通边
 builder.add_conditional_edges("llm_call", should_continue, ["tool_node", END])  # 条件边
 builder.add_edge("tool_node", "llm_call")                             # 普通边
 
