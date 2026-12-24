@@ -60,6 +60,17 @@ def last_k_turns(messages,k):
         return messages
     return messages[human_idx[-k]:]
 
+def to_text(msgs):
+    lines = []
+    for m in msgs:
+        if isinstance(m,HumanMessage):
+            lines.append(f"用户：{m.content}")
+        elif isinstance(m,ToolMessage):
+            lines.append(f"工具结果：{m.content}")
+        elif m.content:
+            lines.append(f"助手：{m.content}")
+    return "\n".join(lines)
+
 
 def llm_compress(state: State):
     """先判断有没有超出k轮,需不需要增量摘要"""
@@ -72,17 +83,28 @@ def llm_compress(state: State):
             "summarized_idx":summarized_idx,
             "turns_num":turns_num,
             "summary":old_summary,
-            # "messages":state["messages"]
         }
     recent = state["messages"][summarized_idx : human_idx[-turns_num]]
-    msgs = [SystemMessage(content="合并旧摘要和新内容，保留用户的姓名、偏好和重要事实"f"\n旧摘要：{old_summary or '无'}")] + recent
-    response = model.invoke(msgs)
+    if not recent:
+        return {
+            "summarized_idx":summarized_idx,
+            "summary":old_summary,
+        }
+    prompt = (
+    "你负责维护对话摘要。把【旧摘要】和【新对话】合并成一份新摘要。\n"
+    "要求：只写对话里明确出现过的事实（如用户姓名、偏好、已查询的结果）；没有出现的信息不要写，不要写'未提供'。"
+    "1. 【用户信息】：用户的姓名、偏好、身份、明确提出的要求。这一部分只增不删，除非用户自己更正。"
+    "2. 【对话要点】：不超过 3 句。助手自己给出的百科内容、可以重新查到的数据，不要写进来。"
+    "3.总长度控制在 200 字以内。\n\n"
+    f"【旧摘要】\n{old_summary or '（无）'}\n\n"
+    f"【新对话】\n{to_text(recent)}")
+    response = model.invoke([HumanMessage(content=prompt)])
+    print("压缩后的返回：",response.content)
     summarized_idx = human_idx[-turns_num]
     return {
         "summary":response.content,
         "summarized_idx":summarized_idx,
         "turns_num":turns_num,
-        # "messages":state["messages"]
     }
     
 
@@ -91,11 +113,12 @@ def llm_call(state: State):
     # print("llm_call 收到的消息条数：", (state["messages"]))
     # for m in state["messages"]:
     #     print(type(m).__name__, "|", m.content)
-    recent= last_k_turns(state["messages"],state["turns_num"])
-    # print("存档共",len(state["messages"]),"条,发给模型",len(recent),"条")
-    # msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。")] + state["messages"]
-    msgs = [SystemMessage(content="你是一个简洁的助手，需要时调用工具。"f"摘要：{state['summary']}")] + recent
-    # print("aaaaaaaaaaa",msgs)
+    recent= last_k_turns(state["messages"],state.get("turns_num", 3))
+    print("存档共",len(state["messages"]),"条,发给模型",len(recent),"条")
+    system = "你是一个简洁的助手，需要时调用工具。"
+    if state.get("summary"):
+        system += f"\n\n以下是更早对话的摘要：\n{state["summary"]}"
+    msgs = [SystemMessage(content=system)] + recent
     response = model_with_tools.invoke(msgs)
     # print("=== 模型原始返回 ===")
     # print(repr(response))
@@ -147,14 +170,14 @@ agent = builder.compile(checkpointer=checkpointer)
 # agent = builder.compile(checkpointer=InMemorySaver())
 
 if __name__ == "__main__":
-    config = {"configurable": {"thread_id": "1"}}
+    config = {"configurable": {"thread_id": "22"}}
     for q in ["北京天气怎么样", "那上海呢"]:
         try:
             for chunk in agent.stream({"messages": [HumanMessage(content=q)],},config,stream_mode="updates",):
                 for node_name, update in chunk.items():
-                    print(f"--- 节点：{node_name} ---")
+                    print(f"--- 节点A：{node_name} ---")
                     for msg in update.get("messages",[]):
-                        print(f"--- 节点：{node_name} ---")
+                        print(f"--- 节点B：{node_name} ---")
                         print("内容：", msg.content)
                         print("工具调用：", getattr(msg, "tool_calls", None))
         except GraphRecursionError:

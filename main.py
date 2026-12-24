@@ -32,10 +32,13 @@ def chat(req: ChatReq):
             stream_mode="updates",
         ):
             for node, update in chunk.items():
-                for msg in update["messages"]:
+                for msg in update.get("messages",[]):
                     if node == "llm_call" and msg.tool_calls:
                         yield sse({"type": "tool_call",
                                    "calls": [{"name": c["name"], "args": c["args"]} for c in msg.tool_calls]})
+
+                    elif node == "llm_compress":
+                        yield sse({"type":"tool_result","content": msg.content})
                     elif node == "llm_call":
                         yield sse({"type": "answer", "content": msg.content})
                     else:
