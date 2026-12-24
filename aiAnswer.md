@@ -585,3 +585,64 @@ messages[human_idx[-(k+1)] : human_idx[-k]]
 **一个不确定的点**：`llm_call` 里我们用的是 `model_with_tools.invoke(...)`，不是 `stream`。我印象中 LangGraph 在 Python 3.11 及以上能自动抓到节点内部模型的 token，你的版本是 3.12，应该可以。如果跑起来一个 token 都收不到，去官方文档搜 streaming LLM tokens，或者把现象发我。
 
 先改摘要提示词、提交代码，再开始 B。写好后端部分，贴给我看。
+
+
+
+后端写对了，你的观察也对：
+
+- **只有 `llm_call` 产生 token**。`tool_node` 只是执行函数，不调模型，所以没有 token；`llm_compress` 虽然调了模型，但被你的 `node_name == "llm_call"` 过滤掉了，摘要不会漏到聊天里。
+- **`updates` 和 `messages` 各管一摊**：步骤（调用、返回）走 `updates`，回答的逐字走 `messages`。
+- 第 4 轮触发压缩也对，窗口是 3 轮，第 4 个问题才会有内容滑出去。
+
+**回答我上次留的两个问题**
+1. 工具调用那一轮的 `content` 通常是空字符串，`if msg.content` 把它过滤了，所以没有 token 事件，不用处理。
+2. 页面不会显示两遍：你前端 `answer` 事件用的是 `turn.answer = ev.content`，是**覆盖**，token 追加的内容会被完整文本替换，结果一致。
+
+**有两处值得再改**
+
+**1. 工具调用前如果模型先说了一句话，会残留在回答里**
+有时模型调用工具前会先输出一句"我来查一下"。这句话会作为 `token` 追加进 `turn.answer`，工具返回后第二次 `llm_call` 的 token 又接在后面，最终回答前面会多出一段。`answer` 事件最后会覆盖，所以只是过程中显示错乱。在前端 `tool_call` 分支里清空一下：
+```js
+if (ev.type === "tool_call") {
+  turn.answer = "";   // 清掉工具调用前的临时文字
+  ...
+}
+```
+
+**2. 出错时前端没有反馈**
+`gen()` 里如果抛出异常（比如递归超限、模型接口出错），流会直接断掉，页面一直"思考中"。包一层：
+
+```python
+def gen():
+    try:
+        ...原有循环...
+    except GraphRecursionError:
+        yield sse({"type": "error", "content": "任务步骤太多，已停止"})
+    except Exception as e:
+        yield sse({"type": "error", "content": f"服务出错：{e}"})
+    yield sse({"type": "done"})
+```
+前端加一个分支：`else if (ev.type === "error") turn.error = ev.content;`。需要在 `main.py` 里导入 `GraphRecursionError`。
+
+**收尾提交**
+把 `print(msg.content, end="")`、`print(f"toolfanhui:...")` 这类调试打印删掉，然后：
+```
+git add .
+git commit -m "add summary compression and token streaming"
+git push
+```
+顺便把 README 补上：项目介绍、环境要求（uv、Node.js）、后端和前端启动命令、`.env` 怎么建，再加一个不含真实 Key 的 `.env.example`。
+
+**项目 1 到这里就完成了**，面试能讲的点有：LangGraph 状态图、工具异常和结果截断、SQLite 持久化、窗口加摘要的上下文管理、SSE 步骤加 token 双流。
+
+**下一步：项目 2，RAG（金融文档问答）**
+先读，不写代码：
+1. ai-agent-book 第 3 章的 RAG 基础部分
+2. All-in-RAG 前几章：文档切分、Embedding、向量库、检索
+
+读的时候想三个问题：
+- RAG 和你刚做的"摘要记忆"，各自解决什么问题？
+- 文档为什么要切成块，切得太大、太小分别会怎样？
+- Embedding 是什么，和你前面学的 Attention 里的向量有什么关系？
+
+读完用自己的话回来告诉我。

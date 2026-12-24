@@ -169,18 +169,56 @@ agent = builder.compile(checkpointer=checkpointer)
 
 # agent = builder.compile(checkpointer=InMemorySaver())
 
+
 if __name__ == "__main__":
     config = {"configurable": {"thread_id": "22"}}
     for q in ["北京天气怎么样", "那上海呢"]:
         try:
-            for chunk in agent.stream({"messages": [HumanMessage(content=q)],},config,stream_mode="updates",):
-                for node_name, update in chunk.items():
-                    print(f"--- 节点A：{node_name} ---")
-                    for msg in update.get("messages",[]):
-                        print(f"--- 节点B：{node_name} ---")
-                        print("内容：", msg.content)
-                        print("工具调用：", getattr(msg, "tool_calls", None))
+            for mode,data in agent.stream({"messages":[HumanMessage(content=q)]},config,stream_mode=["updates","messages"],):
+                if mode == "updates":
+                    for node_name, update in data.items():
+                        print(f"--- 节点A：{node_name} ---")
+                        for msg in update.get("messages",[]):
+                            print(f"--- 节点B：{node_name} ---")
+                            print("内容：", msg.content)
+                            print("工具调用：", getattr(msg, "tool_calls", None))
+                elif mode == "messages":
+                    msg, metadata = data
+                    node_name = metadata.get("langgraph_node","未知节点")
+                    if node_name == "llm_call":
+                        if isinstance(msg.content, str) and msg.content:
+                            print(msg.content, end="", flush=True)
         except GraphRecursionError:
             print("任务步骤太多，已停止，请换个问法或拆小一点")
 
+
+# 非流式输出
+# if __name__ == "__main__":
+#     config = {"configurable": {"thread_id": "22"}}
+#     for q in ["北京天气怎么样", "那上海呢"]:
+#         try:
+#             for chunk in agent.stream({"messages": [HumanMessage(content=q)],},config,stream_mode="updates",):
+#                 for node_name, update in chunk.items():
+#                     print(f"--- 节点A：{node_name} ---")
+#                     for msg in update.get("messages",[]):
+#                         print(f"--- 节点B：{node_name} ---")
+#                         print("内容：", msg.content)
+#                         print("工具调用：", getattr(msg, "tool_calls", None))
+#         except GraphRecursionError:
+#             print("任务步骤太多，已停止，请换个问法或拆小一点")
+
+
+
+# # updates 模式
+# ("updates", {
+#     "llm_call": {
+#         "messages": [...]
+#     }
+# })
+
+# # messages 模式
+# ("messages", (
+#     AIMessageChunk(...),       # 模型生成的消息片段
+#     {"langgraph_node": "llm_call"}  # 元数据，包含节点名称
+# ))
 

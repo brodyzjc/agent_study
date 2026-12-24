@@ -66,6 +66,7 @@ async function send() {
   try {
     await streamChat(text, (ev) => {
       if (ev.type === "tool_call") {
+        turn.answer = ""  //清理掉工具调用前的临时回答
         for (const c of ev.calls) {
           turn.steps.push({
             kind: "call",
@@ -76,6 +77,10 @@ async function send() {
         turn.steps.push({ kind: "result", text: `返回：${ev.content}` });
       } else if (ev.type === "answer") {
         turn.answer = ev.content;
+      } else if (ev.type === "token"){
+        turn.answer += ev.content;
+      } else if(ev.type === "error"){
+        turn.error = ev.content;
       }
       scrollDown();
     });
